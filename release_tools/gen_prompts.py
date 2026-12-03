@@ -44,7 +44,22 @@ def build_family_lines(fmt):
 
 
 def build_typo_lines(txt):
-    return "、".join("“%s”→“%s”" % (t["wrong"], t["right"]) for t in txt["typos"])
+    a = [t for t in txt["typos"] if t.get("level") != "b"]
+    b = [t for t in txt["typos"] if t.get("level") == "b"]
+    a_s = "、".join("“%s”→“%s”" % (t["wrong"], t["right"]) for t in a)
+    b_s = "、".join("“%s”→“%s”（只报不改）" % (t["wrong"], t["right"]) for t in b)
+    return a_s, b_s
+
+
+def build_legal_lines(txt):
+    pairs = txt.get("legal_pairs", [])
+    return "、".join("“%s”↔“%s”" % (p.get("a", ""), p.get("b", "")) for p in pairs)
+
+
+def build_redline_lines(rl):
+    flat = "、".join(rl.get("flat", []))
+    attn = "、".join(rl.get("attention", []))
+    return flat, attn
 
 
 def build_banned_lines(txt):
@@ -63,9 +78,12 @@ def build_conflict_lines(txt):
 
 def build(fmt, txt, compact):
     family_lines = build_family_lines(fmt)
-    typo_lines = build_typo_lines(txt)
+    typo_a, typo_b = build_typo_lines(txt)
+    legal = build_legal_lines(txt)
     banned = build_banned_lines(txt)
     conflicts = build_conflict_lines(txt)
+    rl = load("redline.json")
+    redline_flat, redline_attn = build_redline_lines(rl)
     chars = txt["repeats"]["chars"]
     compounds = "、".join(txt["repeats"]["compounds"])
 
@@ -81,13 +99,20 @@ def build(fmt, txt, compact):
 %s
 
 ## 第三步：逐项检查
-1. **错别字/易混字**（命中即报）：%s
-2. **重复字词**：相邻重复字（的的、了了、是是、%s 等），以及“%s”等词的叠用（如“根据根据”“公司公司”）。
-3. **标点**：中文语句内一律全角标点（，。；：！？）；“”‘’（）【】《》必须成对；省略号用……或…；句末要有标点；不得出现“。。”“，，”等重复标点。
-4. **序号**：层级为 一、→（一）→ 1. → 1.1；同级序号不重复、不跳号、连续；禁用 %s。
-5. **日期**：X年X月X日 需合法（至少报 月>12、日>31、2月30/31 等明显非法）。
-6. **格式**（读得到才查，读不到就在“未覆盖项”里说明）：正文两端对齐、标题居中加粗、页码格式、页边距。
-7. **一致性**：客户名、案号、文书名称全文一致；落款日期不能是空白占位。
+1. **错别字/易混字**（命中即报，可自动改）：%s
+2. **错别字/易混字**（法律含义敏感，只报不改）：%s
+3. **易混词对**（“定金/订金”“权利/权力”等两种写法全文并存时提示，只报不改）：%s
+4. **重复字词**：相邻重复字（的的、了了、是是、%s 等），以及“%s”等词的叠用（如“根据根据”“公司公司”）。
+5. **标点**：中文语句内一律全角标点（，。；：！？）；“”‘’（）【】《》必须成对；省略号用……或…；句末要有标点；不得出现“。。”“，，”等重复标点。
+6. **序号**：层级为 一、→（一）→ 1. → 1.1；同级序号不重复、不跳号、连续；禁用 %s。
+7. **日期**：X年X月X日 需合法（至少报 月>12、日>31、2月30/31 等明显非法）。
+8. **格式**（读得到才查，读不到就在“未覆盖项”里说明）：正文两端对齐、标题居中加粗、页码格式、页边距。
+9. **一致性**：客户名、案号、文书名称全文一致；落款日期不能是空白占位。
+
+## 红线（绝对只报不改，严禁自动修改或直接改写）
+- 判决主文：%s
+- 责任认定/权利义务词：%s
+- 上述词语所在段落里的任何文字错误，只能报告、给出改法，绝不允许自行改动；期限与金额数字、当事人姓名同理。
 
 ## 第四步：输出报告（严格照此格式）
 ```
@@ -107,7 +132,8 @@ def build(fmt, txt, compact):
 
 ## 已知的规则冲突（遇到时列入待确认，不要硬判）
 %s
-""" % (family_lines, typo_lines, chars, compounds, banned, conflicts)
+""" % (family_lines, typo_a, typo_b, legal, chars, compounds, banned,
+       redline_flat, redline_attn, conflicts)
 
     return """# 泰和泰法律文书检查（通用提示词版）
 
@@ -125,12 +151,19 @@ def build(fmt, txt, compact):
 %s
 
 ## 文字规则
-- **错别字/易混字**（命中即报）：%s
+- **错别字/易混字**（命中即报，可自动改）：%s
+- **错别字/易混字**（法律含义敏感，只报不改）：%s
+- **易混词对**（两种写法全文并存时提示，只报不改）：%s
 - **重复字词**：相邻重复字（的的、了了、是是、%s 等），以及“%s”等词的叠用（如“根据根据”“公司公司”）。
 - **标点**：中文语句内一律全角标点（，。；：！？）；“”‘’（）【】《》必须成对；省略号用……或…；句末要有标点；不得出现“。。”“，，”等重复标点。
 - **序号**：层级为 一、→（一）→ 1. → 1.1；同级序号不重复、不跳号、连续；禁用 %s。
 - **日期**：X年X月X日 需合法（至少报 月>12、日>31、2月30/31 等明显非法）。
 - **一致性**：客户名、案号、文书名称全文一致；落款日期不能是空白占位。
+
+## 红线（绝对只报不改，严禁自动修改或直接改写）
+- 判决主文：%s
+- 责任认定/权利义务词：%s
+- 上述词语所在段落里的任何文字错误，只能报告、给出改法，绝不允许自行改动；期限与金额数字、当事人姓名同理。
 
 ## 格式规则（读得到排版属性时检查）
 - 正文两端对齐、首行缩进、行距、页边距按上文体例标准核对；
@@ -161,7 +194,8 @@ def build(fmt, txt, compact):
 ## 回答口径
 - 用户只说「检查」「看看格式」「过一遍」即按本说明执行；
 - 用户贴出的是本说明不覆盖的内容（如问法律意见），明确告知边界并转交律师。
-""" % (family_lines, typo_lines, chars, compounds, banned, conflicts)
+""" % (family_lines, typo_a, typo_b, legal, chars, compounds, banned,
+       redline_flat, redline_attn, conflicts)
 
 
 def main():
