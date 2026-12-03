@@ -69,6 +69,17 @@ def collect():
     return files
 
 
+def get_sha(rel):
+    """已存在的文件需要带上 sha 才能更新；不存在返回 None。"""
+    code, out, _ = api("GET", "repos/%s/%s/contents/%s" % (OWNER, REPO, rel))
+    if code != 0:
+        return None
+    try:
+        return json.loads(out)["sha"]
+    except Exception:
+        return None
+
+
 def upload(files, dry):
     ok = fail = 0
     for rel, p in files:
@@ -76,8 +87,12 @@ def upload(files, dry):
             print("  %s" % rel)
             continue
         data = io.open(p, "rb").read()
-        payload = json.dumps({"message": "release: %s" % rel,
-                              "content": base64.b64encode(data).decode()})
+        sha = get_sha(rel)
+        body = {"message": "release: %s" % rel,
+                "content": base64.b64encode(data).decode()}
+        if sha:
+            body["sha"] = sha
+        payload = json.dumps(body)
         code, out, err = api("PUT", "repos/%s/%s/contents/%s" % (OWNER, REPO, rel),
                              payload)
         if code == 0:
