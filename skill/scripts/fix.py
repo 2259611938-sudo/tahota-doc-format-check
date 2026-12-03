@@ -31,6 +31,27 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+RULES_DIR = os.path.join(os.path.dirname(HERE), 'rules')
+try:
+    with open(os.path.join(RULES_DIR, 'redline.json'), encoding='utf-8') as _f:
+        REDLINE = json.load(_f).get('flat', [])
+except Exception:
+    REDLINE = []
+
+# 文字语义类操作：命中红线段落时跳过，防止自动修改改变法律含义
+TEXT_SEMANTIC = {'replace', 'fullwidth_punct', 'collapse_punct', 'ellipsis',
+                 'fix_dun', 'fix_dup', 'fix_alpha', 'fix_pair'}
+
+# 纯格式类操作：只按段落下标定位，不做"前 8 字核对"（聚合类规则一个 issue 对应多段，
+# 只有第一段的 snippet，逐段核对会把其余段落误跳过）。
+FORMAT_KINDS = {'set_font', 'set_size', 'set_line', 'set_indent', 'set_align', 'set_bold'}
+
+
+def _hit_redline(text):
+    return any(w in (text or '') for w in REDLINE)
+
+
 HALF2FULL = {'!': '！', ',': '，', ':': '：', ';': '；', '?': '？'}
 # 汉字后面跟半角标点，或半角标点后面跟汉字（且前一个不是汉字，避免重复替换）
 RX_PUNCT = re.compile(u'([\u4e00-\u9fa5])([!,\\:;?])|([!,\\:;?])(?=[\u4e00-\u9fa5])')
@@ -223,6 +244,9 @@ def apply_op(doc, item, log):
         return 1, 0
 
     if kind == 'fix_dup':
+        if REDLINE and any(_hit_redline(p.text) for p in doc.paragraphs):
+            log.append('红线兜底：文档含判决/责任结论表述，跳过序号重排（fix_dup）')
+            return 0, 1
         n, _ = apply_fix_dup(doc, log)
         if n < 2:
             log.append('fix_dup：仅找到 %d 处中文序号，无需重排' % n)
@@ -238,8 +262,12 @@ def apply_op(doc, item, log):
             log.append('段落 %d 不存在，跳过：%s %s' % (idx, item['rule_id'], item.get('snippet', '')))
             skipped += 1
             continue
-        if not para_ok(p, item):
+        if kind not in FORMAT_KINDS and not para_ok(p, item):
             log.append('第 %d 段内容与检查时不一致，跳过：%s' % (idx, item['rule_id']))
+            skipped += 1
+            continue
+        if kind in TEXT_SEMANTIC and _hit_redline(p.text):
+            log.append('红线兜底：第 %d 段含判决/责任结论表述，跳过 %s' % (idx, kind))
             skipped += 1
             continue
         if kind == 'set_font':
