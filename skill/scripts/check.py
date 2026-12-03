@@ -951,12 +951,15 @@ class Checker(object):
     def check_typos(self):
         paras = self.m.all_text_paras
         for item in self.txt['typos']:
-            sev = item.get('severity', 'error')
+            sev = item.get('severity', 'warn' if item.get('level') == 'b' else 'error')
+            sug = '改为“%s”（%s）' % (item['right'], item['kind'])
+            if item.get('level') == 'b':
+                sug += '。法律含义敏感，只报不改'
             hits = [(p, item['wrong']) for p in paras if item['wrong'] in p.text]
             if hits:
                 self.add_hits('TYPO-' + item['wrong'], sev, '错别字/易混字',
                               '“%s”' % item['right'],
-                              '改为“%s”（%s）' % (item['right'], item['kind']),
+                              sug,
                               [(p, '“%s”' % w) for p, w in hits],
                               source='规范§02 文字', basis='文书不得出现错别字、别字。',
                               category='文字')
@@ -979,6 +982,24 @@ class Checker(object):
                           source='规范§02 文字', basis='重复字词多为输入错误。',
                           category='文字')
 
+    # -- 同音/近义法律词混用（B 级，只报不改）
+    def check_legal_mix(self):
+        pairs = self.txt.get('legal_pairs') or []
+        if not pairs:
+            return
+        text_all = '\n'.join(p.text for p in self.m.all_text_paras)
+        for pr in pairs:
+            na = text_all.count(pr['a'])
+            nb = text_all.count(pr['b'])
+            if na and nb:
+                self.add(pr['id'], pr.get('severity', 'warn'), pr['title'],
+                         '“%s”×%d 与 “%s”×%d 并存' % (pr['a'], na, pr['b'], nb),
+                         '统一为同一概念的正确写法',
+                         pr.get('note', '请逐处确认是否为同一概念'),
+                         source=pr.get('source', '规范§02 文字'),
+                         basis=pr.get('basis', '同音近义法律术语不得混用。'),
+                         category='文字')
+
     # -- 日期
     def check_date(self):
         rx = re.compile(r'(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日')
@@ -991,6 +1012,31 @@ class Checker(object):
                              source='规范§02 数字与日期', basis='日期须为有效日期。')
                     break
 
+    # -- 红线标记（命中硬红线的段落，其文字类改动降为只报不改）
+    def mark_redline(self, redline_flat):
+        self.redline_paras = 0
+        if not redline_flat:
+            return 0
+        tb = typos_b_set(self.txt)
+        hit_ids = set()
+        for p in self.m.all_text_paras:
+            t = p.text or ''
+            if any(w in t for w in redline_flat):
+                hit_ids.add(p.idx)
+        self.redline_paras = len(hit_ids)
+        for i in self.issues:
+            if i['severity'] != 'error':
+                continue
+            rid = i['rule_id']
+            if not rid.startswith(TEXT_RULE_PREFIXES):
+                continue
+            if not is_autofix(rid, tb):
+                continue
+            ids = i.get('paras') or ([i['para']] if i.get('para') else [])
+            if ids and set(ids) & hit_ids:
+                i['redline'] = True
+        return self.redline_paras
+
     # -- 汇总
     def run(self):
         if self.fam.get('format_checks', True):
@@ -1002,6 +1048,7 @@ class Checker(object):
         self.check_punct()
         self.check_numbering()
         self.check_typos()
+        self.check_legal_mix()
         self.check_date()
         if self.family == 'criminal':
             self.tbd('TBD-FAMILY', '本文书按刑事体例检查')
@@ -1034,11 +1081,24 @@ FIX_OPS = frozenset([
     'PUNC-CN-EN', 'PUNC-EN-CN', 'PUNC-REPEAT', 'PUNC-ELLIPSIS', 'TYPO-REPEAT',
 ])
 
-def is_autofix(rid):
-    """该规则是否可由 scripts/fix.py 自动修改。"""
-    return rid in FIX_OPS or (rid.startswith('TYPO-') and rid != 'TYPO-REPEAT')
+# 文字类规则前缀：命中红线段落时，这些规则降为只报不改；格式类（FONT/SIZE/LINE 等）不动词义，仍可自动改
+TEXT_RULE_PREFIXES = ('PUNC-', 'TYPO-', 'NUM-')
 
-def render_report(res):
+
+def typos_b_set(txt):
+    """只报不改的词表（法律含义敏感，level=b）。"""
+    return {t['wrong'] for t in txt.get('typos', []) if t.get('level') == 'b'}
+
+
+def is_autofix(rid, typos_b=None):
+    """该规则是否可由 scripts/fix.py 自动修改。typos_b＝只报不改的词表。"""
+    if rid in FIX_OPS:
+        return True
+    if rid.startswith('TYPO-') and rid != 'TYPO-REPEAT':
+        return typos_b is None or rid[5:] not in typos_b
+    return False
+
+def render_report(res, typos_b=None):
     L = []
     L.append('# 文书检查报告\n')
     L.append('| 项目 | 内容 |')
@@ -1048,12 +1108,18 @@ def render_report(res):
     L.append('| 检查时间 | %s |' % res['time'])
     L.append('| 规则库版本 | %s |' % res['rules_version'])
     c = res['counts']
-    autos = [i for i in res['issues'] if is_autofix(i['rule_id']) and i['severity'] == 'error']
-    manuals = [i for i in res['issues'] if not is_autofix(i['rule_id']) and i['severity'] == 'error']
+    autos = [i for i in res['issues'] if is_autofix(i['rule_id'], typos_b) and i['severity'] == 'error' and not i.get('redline')]
+    manuals = [i for i in res['issues'] if i['severity'] == 'error' and (not is_autofix(i['rule_id'], typos_b) or i.get('redline'))]
     L.append('| 问题统计 | 确定 %d 处（🔧可自动修 %d · ✋需人工 %d）· 疑似 %d · 提示 %d · 待确认 %d |'
              % (c['error'], len(autos), len(manuals), c['warn'], c['info'], c['tbd']))
+    L.append('| 规模 | 正文约 %s 字 · %d 段 · 检查耗时 %s 秒 |'
+             % (res.get('word_count', '—'), res.get('para_count', 0), res.get('elapsed_sec', '—')))
+    if res.get('redline_paras'):
+        L.append('| 红线 | 含 **%d 段硬红线表述**（判决主文/责任认定结论），这些段落内的文字改动已自动转为 ✋人工核对，永不自动改 |' % res['redline_paras'])
+    if res.get('attention_paras'):
+        L.append('| 注意 | 全文约 %d 处含“应当/可以/必须/建议/有权/无权”等权利义务表述，涉及实质判断，交付前请人工复核 |' % res['attention_paras'])
     L.append('')
-    L.append('> 读法：先看“确定问题”。🔧＝AI 可用 `fix.py` 直接代改；✋＝需律师判断后改。'
+    L.append('> 读法：先看“确定问题”。🔧＝AI 可用 `fix.py` 直接代改；✋＝需律师判断后改；✋红线＝该段含判决/责任结论，只报不改。'
              '规则出处统一放文末索引，正文不再逐条重复。\n')
 
     if not res['issues'] and not res['tbds']:
@@ -1088,7 +1154,12 @@ def render_report(res):
             other = ''
             if i['count'] > 1 and used[key] == 1:
                 other = '<br>（另有 %d 处同类）' % (i['count'] - 1)
-            how = '🔧自动可修' if is_autofix(i['rule_id']) else '✋人工核对'
+            if i.get('redline'):
+                how = '✋红线（只报不改）'
+            elif is_autofix(i['rule_id'], typos_b):
+                how = '🔧自动可修'
+            else:
+                how = '✋人工核对'
             L.append('| %d | %s | %s %s | %s | %s | %s | %s |'
                      % (n, loc, i['rule_id'], i['title'] + other, i['actual'],
                         i['expect'], how, i['suggestion']))
@@ -1124,10 +1195,32 @@ def render_report(res):
     return '\n'.join(L)
 
 
+def render_csv(res, typos_b=None):
+    """改动清单 CSV：序号/位置/规则/问题/原文/应为/等级/处理/建议/依据。"""
+    head = ['序号', '位置', '规则', '问题', '原文', '应为', '等级', '处理', '建议', '依据']
+    rows = [head]
+    sev_name = {'error': '确定', 'warn': '疑似', 'info': '提示'}
+    n = 0
+    for i in res['issues']:
+        n += 1
+        loc = ('第%d段' % i['para']) if i.get('para') else ''
+        if i.get('redline'):
+            how = '红线只报不改'
+        elif is_autofix(i['rule_id'], typos_b):
+            how = '自动可修'
+        else:
+            how = '人工核对'
+        rows.append([n, loc, i['rule_id'], i['title'], i['actual'], i['expect'],
+                     sev_name.get(i['severity'], i['severity']), how,
+                     i['suggestion'], i['source']])
+    return '\n'.join(','.join('"%s"' % (str(c).replace('"', '""')) for c in r) for r in rows) + '\n'
+
+
 def build_fix_plan(res, rules_fmt, rules_txt):
     """把检查结果转成 scripts/fix.py 能执行的修正计划。"""
     fam = rules_fmt['families'][res['family']]
     typos = {t['wrong']: t['right'] for t in rules_txt['typos']}
+    tb = typos_b_set(rules_txt)
     auto, manual, hint = [], [], []
     for i in res['issues']:
         rid = i['rule_id']
@@ -1185,9 +1278,11 @@ def build_fix_plan(res, rules_fmt, rules_txt):
         item = {'rule_id': rid, 'severity': i['severity'], 'title': i['title'],
                 'actual': i['actual'], 'expect': i['expect'], 'suggestion': i['suggestion'],
                 'para': i.get('para'), 'snippet': i.get('snippet'), 'count': i.get('count', 1)}
+        if i.get('redline'):
+            item['redline'] = True
         if op:
             item['op'] = op
-        if op and is_autofix(rid):
+        if op and is_autofix(rid, tb) and not i.get('redline'):
             auto.append(item)
         elif i['severity'] == 'error':
             manual.append(item)
@@ -1197,7 +1292,7 @@ def build_fix_plan(res, rules_fmt, rules_txt):
             'family_label': res['family_label'], 'family_reason': res['family_reason'],
             'time': res['time'], 'rules_version': res['rules_version'],
             'counts': res['counts'], 'auto': auto, 'manual': manual, 'hint': hint,
-            'note': 'fix.py 默认只应用 error 级自动项；--also-warn 连 warn 级一起应用。manual＝✋ 拍板项（error 级，律师可按序号选择 --pick 1,3,5 或 all）；hint＝提示项（warn 级无机械改法）。'}
+            'note': 'fix.py 默认只应用 error 级自动项；--also-warn 连 warn 级一起应用。manual＝✋ 拍板项（error 级，含 redline 红线只报不改项，律师可按序号选择 --pick 1,3,5 或 all）；hint＝提示项（warn 级无机械改法）。'}
 
 
 def load_observed():
@@ -1232,13 +1327,19 @@ def apply_observed(issues, family, obs, tbds):
                 break
 
 
-def run_one(path, rules_fmt, rules_txt, family_override=None):
+def run_one(path, rules_fmt, rules_txt, redline, family_override=None):
+    t0 = time.time()
     model = DocModel(path)
     family, reason = classify(model, rules_fmt, family_override)
     ck = Checker(model, rules_fmt, rules_txt, family, reason)
     issues = ck.run()
     apply_observed(issues, family, load_observed(), ck.tbds)
+    redline_paras = ck.mark_redline(redline.get('flat', []))
+    attention_paras = sum(
+        1 for p in model.all_text_paras
+        if any(w in (p.text or '') for w in redline.get('attention', [])))
     counts = Counter(i['severity'] for i in issues)
+    word_count = sum(len(re.sub(r'\s', '', p.text or '')) for p in model.paras)
     return {
         'file': os.path.basename(path),
         'path': os.path.abspath(path),
@@ -1248,6 +1349,10 @@ def run_one(path, rules_fmt, rules_txt, family_override=None):
         'time': time.strftime('%Y-%m-%d %H:%M'),
         'rules_version': rules_fmt['meta']['version'],
         'para_count': len(model.paras),
+        'word_count': word_count,
+        'elapsed_sec': round(time.time() - t0, 2),
+        'redline_paras': redline_paras,
+        'attention_paras': attention_paras,
         'counts': {'error': counts['error'], 'warn': counts['warn'],
                    'info': counts['info'], 'tbd': len(ck.tbds)},
         'issues': issues,
@@ -1263,7 +1368,13 @@ def load_rules():
         fmt = json.load(f)
     with open(os.path.join(RULES_DIR, 'text.json'), encoding='utf-8') as f:
         txt = json.load(f)
-    return fmt, txt
+    rp = os.path.join(RULES_DIR, 'redline.json')
+    redline = {'flat': [], 'attention': []}
+    if os.path.exists(rp):
+        with open(rp, encoding='utf-8') as f:
+            d = json.load(f)
+            redline = {'flat': d.get('flat', []), 'attention': d.get('attention', [])}
+    return fmt, txt, redline
 
 
 def main():
@@ -1275,9 +1386,10 @@ def main():
     ap.add_argument('--batch', action='store_true', help='目录批量模式，只打印汇总')
     ap.add_argument('--fail-on-error', action='store_true', help='存在确定问题时返回退出码 1')
     ap.add_argument('--fix-json', help='同时输出 AI 修正计划（交给 scripts/fix.py 自动修改）')
+    ap.add_argument('--csv', help='同时输出改动清单 CSV（列：序号/位置/规则/问题/原文/应为/等级/处理/建议/依据）')
     args = ap.parse_args()
 
-    rules_fmt, rules_txt = load_rules()
+    rules_fmt, rules_txt, redline = load_rules()
     target = args.target
 
     if target.lower().endswith('.doc'):
@@ -1302,7 +1414,7 @@ def main():
     results = []
     for f in files:
         try:
-            results.append(run_one(f, rules_fmt, rules_txt, args.family))
+            results.append(run_one(f, rules_fmt, rules_txt, redline, args.family))
         except Exception as e:
             sys.stderr.write('解析失败 %s：%s\n' % (os.path.basename(f), e))
 
@@ -1322,7 +1434,7 @@ def main():
         return 0
 
     res = results[0]
-    report = render_report(res)
+    report = render_report(res, typos_b_set(rules_txt))
     out = args.out
     if out:
         with open(out, 'w', encoding='utf-8') as f:
@@ -1330,6 +1442,10 @@ def main():
         print('已生成报告：%s' % out)
     else:
         print(report)
+    if args.csv:
+        with open(args.csv, 'w', encoding='utf-8-sig') as f:
+            f.write(render_csv(res, typos_b_set(rules_txt)))
+        print('已生成改动清单：%s' % args.csv)
     c = res['counts']
     print('家族：%s（%s）  确定 %d · 疑似 %d · 提示 %d · 待确认 %d'
           % (res['family'], res['family_reason'], c['error'], c['warn'], c['info'], c['tbd']))
