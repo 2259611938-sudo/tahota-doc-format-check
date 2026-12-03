@@ -17,10 +17,11 @@ def main():
     f = load('format.json')
     t = load('text.json')
     o = load('observed.json')
+    rl = load('redline.json')
     L = []
     w = L.append
     w('# 第一轮已覆盖规则清单（自动生成）\n')
-    w('> 由 rules/format.json 与 rules/text.json 汇总；改规则后重跑 `scripts/gen_rules_doc.py` 可刷新本文件。\n')
+    w('> 由 rules/format.json、rules/text.json、rules/redline.json 汇总；改规则后重跑 `scripts/gen_rules_doc.py` 可刷新本文件。\n')
     w('## 一、格式规则（%d 条）\n' % len(f['attr_rules']))
     w('| 规则 ID | 检查项 | 级别 | 依据 |')
     w('|---|---|---|---|')
@@ -57,12 +58,22 @@ def main():
     w('| 错 | 对 | 级别 | 说明 |')
     w('|---|---|---|---|')
     for r in t['typos']:
-        w('| %s | %s | %s | %s |' % (r.get('wrong', ''), r.get('right', ''), r.get('severity', ''), r.get('note', '')))
-    w('\n## 六、其他文字规则\n')
+        lvl = 'B级·只报' if r.get('level') == 'b' else 'A级·可自动改'
+        w('| %s | %s | %s | %s |' % (r.get('wrong', ''), r.get('right', ''), lvl, r.get('note', '')))
+    w('\n## 六、法律含义易混词对（%d 组，全文两种写法并存时提示，只报不改）\n' % len(t.get('legal_pairs', [])))
+    w('| 词对 | 说明 |')
+    w('|---|---|')
+    for r in t.get('legal_pairs', []):
+        w('| %s ↔ %s | %s |' % (r.get('a', ''), r.get('b', ''), r.get('note', '')))
+    w('\n## 七、硬红线词表（%d 短语 + %d 提示词，只报不改）\n'
+      % (len(rl.get('flat', [])), len(rl.get('attention', []))))
+    w('- 永不自动改（flat）：' + '、'.join(rl.get('flat', [])))
+    w('- 仅提示复核（attention）：' + '、'.join(rl.get('attention', [])))
+    w('\n## 八、其他文字规则\n')
     w('- 重复字/重复词检测：的字和是和与及或对为从向把被于并而就都也还又只；公司/合同/律师/人民/法院/原告/被告/证据/文件/当事')
     w('- 日期合法性：2026年13月45日、2月30日等不存在的日期')
     w('- 段末缺句末标点（提示级）')
-    w('\n## 七、待确认项（%d 条，检查器只列不判）\n' % len(t['conflicts']))
+    w('\n## 九、待确认项（%d 条，检查器只列不判）\n' % len(t['conflicts']))
     w('| 编号 | 事项 | 候选处理 |')
     w('|---|---|---|')
     for c in t['conflicts']:
