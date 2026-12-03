@@ -241,7 +241,7 @@ def main():
         src = pick(fname)
         dst = os.path.join(WORK, 'case_%s.docx' % fam)
         expect = fn(src, dst)
-        res = C.run_one(dst, RULES[0], RULES[1], fam)
+        res = C.run_one(dst, RULES[0], RULES[1], RULES[2], fam)
         print('\n【%s】%s  →  %s' % (label, fname[:34], os.path.basename(dst)))
         print('  家族判定：%s   确定 %d / 疑似 %d / 待确认 %d' % (
             res['family_label'], res['counts']['error'],
