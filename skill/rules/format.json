@@ -1,0 +1,330 @@
+{
+ "meta": {
+  "name": "泰和泰法律文书 · 格式规则库",
+  "version": "0.1.0",
+  "source": "《法律文书格式基础规范》（泰和泰）",
+  "updated": "2026-12-03",
+  "note": "第一轮只覆盖格式与低级文字错误；数值来自规范原文，家族差异来自 89 份模板的实测统计。"
+ },
+ "tolerance": {
+  "margin_cm": 0.06,
+  "size_pt": 0.6,
+  "spacing_pt": 1.5,
+  "indent_chars": 0.3,
+  "paper_cm": 0.15
+ },
+ "families": {
+  "civil": {
+   "label": "民事/非诉文书（楷体体例）",
+   "detect": [
+    "所函"
+   ],
+   "font_body": [
+    "楷体",
+    "Kaiti SC",
+    "KaiTi",
+    "楷体_GB2312"
+   ],
+   "size_body": [
+    12
+   ],
+   "size_title": [
+    14,
+    18
+   ],
+   "line_spacing": {
+    "type": "exact",
+    "pt": 18
+   },
+   "indent_chars": 2,
+   "align": "both",
+   "margin": {
+    "top": 2.54,
+    "bottom": 2.54,
+    "left": 3.18,
+    "right": 3.18
+   }
+  },
+  "criminal": {
+   "label": "刑事委托业务（公文体例）",
+   "detect": [
+    "刑事",
+    "辩护",
+    "会见",
+    "羁押",
+    "取保",
+    "侦查",
+    "审查起诉",
+    "自诉",
+    "控告",
+    "检举",
+    "被告人",
+    "犯罪嫌疑人",
+    "看守所",
+    "认罪认罚",
+    "阅卷",
+    "庭审",
+    "量刑",
+    "公诉",
+    "批捕"
+   ],
+   "font_body": [
+    "仿宋",
+    "FangSong",
+    "仿宋_GB2312"
+   ],
+   "size_body": [
+    15,
+    16
+   ],
+   "size_title": [
+    22
+   ],
+   "line_spacing": {
+    "type": "multiple",
+    "value": 1.5
+   },
+   "indent_chars": 2,
+   "align": "both",
+   "margin": {
+    "top": 2.54,
+    "bottom": 2.54,
+    "left": 3.18,
+    "right": 3.18
+   }
+  },
+  "overseas": {
+   "label": "涉外文件（中英/英）",
+   "detect": [],
+   "font_body": [
+    "Times New Roman",
+    "Calibri",
+    "楷体",
+    "Kaiti SC",
+    "仿宋",
+    "宋体"
+   ],
+   "size_body": [
+    10.5,
+    11,
+    12
+   ],
+   "size_title": [
+    12,
+    14,
+    15,
+    18
+   ],
+   "line_spacing": {
+    "type": "any"
+   },
+   "indent_chars": 0,
+   "align": "both",
+   "margin": {
+    "top": 2.54,
+    "bottom": 2.54,
+    "left": 3.18,
+    "right": 3.18
+   }
+  },
+  "other": {
+   "label": "非标准文书（仅文字检查）",
+   "detect": [],
+   "format_checks": false,
+   "font_body": [],
+   "size_body": [],
+   "size_title": [],
+   "line_spacing": {
+    "type": "any"
+   },
+   "indent_chars": 0,
+   "align": "both",
+   "margin": {
+    "top": 2.54,
+    "bottom": 2.54,
+    "left": 3.18,
+    "right": 3.18
+   }
+  },
+  "letter": {
+   "label": "所函（规范例外体例）",
+   "detect": [
+    "所函"
+   ],
+   "font_body": [
+    "Kaiti SC",
+    "仿宋",
+    "楷体",
+    "KaiTi",
+    "宋体"
+   ],
+   "size_body": [
+    14
+   ],
+   "size_title": [
+    20
+   ],
+   "line_spacing": {
+    "type": "multiple",
+    "value": 1.5
+   },
+   "indent_chars": 2,
+   "align": "both",
+   "margin": {
+    "top": 2.54,
+    "bottom": 2.54,
+    "left": 3.18,
+    "right": 3.18
+   }
+  }
+ },
+ "attr_rules": [
+  {
+   "id": "PAGE-MARGIN-LR",
+   "target": "page",
+   "attr": "margin_lr",
+   "severity": "error",
+   "title": "左右页边距",
+   "source": "规范§03 页面布局",
+   "basis": "常规布局：左 3.18 厘米，右 3.18 厘米。",
+   "suggestion": "页面布局→页边距→自定义：左右均设为 3.18 厘米"
+  },
+  {
+   "id": "PAGE-MARGIN-TB",
+   "target": "page",
+   "attr": "margin_tb",
+   "severity": "error",
+   "title": "上下页边距",
+   "source": "规范§03 页面布局",
+   "basis": "常规布局：上 2.54 厘米，下 2.54 厘米。首页含 LOGO 时上边距常被抬高，故含图首页自动降级为提示。",
+   "suggestion": "页面布局→页边距→自定义：上下均设为 2.54 厘米"
+  },
+  {
+   "id": "PAGE-SIZE",
+   "target": "page",
+   "attr": "paper",
+   "severity": "warn",
+   "title": "纸张与方向",
+   "source": "规范§03 页面布局",
+   "basis": "常规布局 A4 纵向。个别文书（如合同审查意见）使用横版，属待确认项。",
+   "suggestion": "页面布局→纸张方向→纵向；纸张 A4（21×29.7 厘米）"
+  },
+  {
+   "id": "FONT-BODY",
+   "target": "body",
+   "attr": "font_ea",
+   "family_key": "font_body",
+   "severity": "error",
+   "title": "正文字体",
+   "source": "规范§02 使用规范·文字",
+   "basis": "中文文书以楷体作为规范字体。",
+   "suggestion": "全选正文段落，中文字体改为 {expect}"
+  },
+  {
+   "id": "SIZE-BODY",
+   "target": "body",
+   "attr": "size",
+   "family_key": "size_body",
+   "severity": "error",
+   "title": "正文字号",
+   "source": "规范§02 使用规范·文字",
+   "basis": "正文小四 12 号（所函例外为 14 号）。",
+   "suggestion": "全选正文段落，字号改为 {expect}"
+  },
+  {
+   "id": "LINE-BODY",
+   "target": "body",
+   "attr": "line_spacing",
+   "family_key": "line_spacing",
+   "severity": "error",
+   "title": "正文行距",
+   "source": "规范§05 排版格式·正文",
+   "basis": "行距设置为固定值 18 磅。",
+   "suggestion": "全选正文，段落→行距→固定值 18 磅"
+  },
+  {
+   "id": "INDENT-BODY",
+   "target": "body",
+   "attr": "first_line_chars",
+   "family_key": "indent_chars",
+   "severity": "warn",
+   "title": "正文首行缩进",
+   "source": "规范§05 排版格式·正文",
+   "basis": "段落首行缩进 2 字符。",
+   "suggestion": "全选正文，段落→特殊格式→首行缩进 2 字符"
+  },
+  {
+   "id": "ALIGN-BODY",
+   "target": "body",
+   "attr": "align",
+   "family_key": "align",
+   "severity": "info",
+   "title": "正文对齐方式",
+   "source": "规范§05 排版格式·正文",
+   "basis": "除标题、表格标题与图片外，正文两端对齐。",
+   "suggestion": "全选正文，段落→对齐方式→两端对齐"
+  },
+  {
+   "id": "TITLE-EXIST",
+   "target": "title",
+   "attr": "exist",
+   "severity": "warn",
+   "title": "标题识别",
+   "source": "规范§04 排版格式·标题",
+   "basis": "文书应有居中加粗的标题。未识别到标题时无法判定标题格式，列为待确认。",
+   "suggestion": "确认文书标题是否为居中、加粗、字号大于正文"
+  },
+  {
+   "id": "ALIGN-TITLE",
+   "target": "title",
+   "attr": "align",
+   "severity": "error",
+   "title": "标题对齐",
+   "source": "规范§04 排版格式·标题",
+   "basis": "标题应当位于页面中央，即居中对齐。",
+   "suggestion": "选中标题，段落→对齐方式→居中"
+  },
+  {
+   "id": "BOLD-TITLE",
+   "target": "title",
+   "attr": "bold",
+   "severity": "error",
+   "title": "标题加粗",
+   "source": "规范§04 排版格式·标题",
+   "basis": "标题文字应当加粗。",
+   "suggestion": "选中标题，Ctrl+B 加粗"
+  },
+  {
+   "id": "SIZE-TITLE",
+   "target": "title",
+   "attr": "size",
+   "family_key": "size_title",
+   "severity": "error",
+   "title": "标题字号",
+   "source": "规范§04 排版格式·标题",
+   "basis": "有 LOGO 标题用四号 14 号；无 LOGO 用二号（规范写作“小二 18 号”）；所函标题 20 号。",
+   "suggestion": "选中标题，字号改为 {expect}"
+  },
+  {
+   "id": "FONT-TITLE",
+   "target": "title",
+   "attr": "font_ea",
+   "family_key": "font_body",
+   "severity": "error",
+   "title": "标题字体",
+   "source": "规范§04 排版格式·标题",
+   "basis": "标题字体一般与正文相同。",
+   "suggestion": "选中标题，中文字体改为 {expect}"
+  },
+  {
+   "id": "HEADER-PAGE",
+   "target": "page",
+   "attr": "footer_page",
+   "severity": "warn",
+   "title": "页脚页码",
+   "source": "规范§06 排版格式·页眉页脚",
+   "basis": "页脚插入页码，居中显示，格式为“x/n”。",
+   "suggestion": "插入→页码→页面底端→居中；格式选“第 X 页，共 Y 页”的数字形式"
+  }
+ ]
+}
