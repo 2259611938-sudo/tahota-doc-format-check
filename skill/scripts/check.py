@@ -440,6 +440,48 @@ def is_date_placeholder(t):
     return re.fullmatch(r'[年月日\s\u3000]*', t) is not None
 
 
+PARTY_PREFIX = (
+    '原告', '被告', '申请人', '被申请人', '上诉人', '被上诉人', '第三人',
+    '原审原告', '原审被告', '再审申请人', '再审被申请人', '委托人', '受托人',
+    '甲方', '乙方', '丙方', '住所地', '地址', '法定代表人', '负责人',
+    '委托代理人', '联系人', '联系电话', '电话', '邮编', '案由', '案号',
+)
+PARTY_RX = re.compile(r'^(?:' + '|'.join(PARTY_PREFIX) + r')(?:[0-9０-９]{1,2})?(?:（[^）]{0,40}）)?[：:]')
+LABEL_RX = re.compile(r'^[\u4e00-\u9fa5]{2,8}[0-9０-９]{0,2}[：:]')
+FIELD_TAIL = set('元年月日名称号行址话箱额率份期金者人')
+
+
+def is_info_line(t):
+    """当事人栏、信息行、落款行：本来就不以句号结尾，不参与段末标点检查。"""
+    t = t.strip()
+    if not t:
+        return True
+    if t.endswith('：') or t.endswith(':'):
+        return True
+    if PARTY_RX.match(t):
+        return True
+    if LABEL_RX.match(t):
+        return True
+    if re.match(r'^[（(]?[一二三四五六七八九十]+[）)]?\s*$', t):
+        return True
+    if re.fullmatch(r'[（(]?本页无正文[）)]?', t):
+        return True
+    return False
+
+
+def is_field_blank(t):
+    """合同/诉状里的填空位（“息  元”“年   月”“户    名”），不算多余空格。"""
+    for m in re.finditer(r'[\u3000 ]{2,}', t):
+        n = m.end() - m.start()
+        if n >= 4:
+            return True
+        a = t[m.start() - 1] if m.start() > 0 else ''
+        b = t[m.end()] if m.end() < len(t) else ''
+        if a in FIELD_TAIL or b in FIELD_TAIL:
+            return True
+    return False
+
+
 def looks_heading(t):
     t = t.strip()
     if not t or len(t) > 40:
@@ -818,6 +860,8 @@ class Checker(object):
                     t = p.text.strip()
                     if len(t) < 12 or is_placeholder(t):
                         continue
+                    if is_info_line(t):
+                        continue
                     if p.idx in self.title_ids:
                         continue
                     if looks_heading(t) and len(t) <= 20:
@@ -834,6 +878,8 @@ class Checker(object):
             for p in paras:
                 # 落款日期占位“二〇二六年  月  日”属填空位，不算多余空格
                 if rid == 'PUNC-WS-CN' and is_date_placeholder(p.text):
+                    continue
+                if rid == 'PUNC-WS-CN' and is_field_blank(p.text):
                     continue
                 m = rx.search(p.text)
                 if m:
@@ -856,6 +902,33 @@ class Checker(object):
             out.append(p)
         return out
 
+    def _num_blocks(self):
+        """按「未编号的一级标题行（其后紧跟（一）/1.）」切块。"""
+        paras = self.num_paras()
+        blocks, cur = [], []
+        for i, p in enumerate(paras):
+            t = p.text.strip()
+            numbered = bool(self._match_level(t))
+            nxt = paras[i + 1].text.strip() if i + 1 < len(paras) else ''
+            nxt_lv = self._match_level(nxt) if nxt else None
+            starts_group = (not numbered and looks_heading(t) and len(t) <= 40
+                            and '，' not in t and nxt_lv
+                            and int(nxt_lv['id'][1]) > 1 and looks_heading(nxt))
+            if starts_group and cur:
+                blocks.append(cur)
+                cur = [p]
+                continue
+            cur.append(p)
+        if cur:
+            blocks.append(cur)
+        return blocks
+
+    def _block_head_is_unnumbered(self, block):
+        if not block:
+            return False
+        t = block[0].text.strip()
+        return (not self._match_level(t)) and looks_heading(t) and len(t) <= 40 and '，' not in t
+
     def check_numbering(self):
         num = self.txt['numbering']
         # 禁用编号
@@ -874,68 +947,75 @@ class Checker(object):
                          hits[0].text.strip()[:12], rule['expect'], '改用规范编号层级',
                          hits[0], count=len(hits), source=rule['source'],
                          basis=rule['basis'], category='序号')
-        # 层级跳跃
-        seen = set()
-        jump = []
-        for p in self.num_paras():
-            t = p.text.strip()
-            lv = self._match_level(t)
-            if not lv or not looks_heading(t):
-                continue
-            lv_i = int(lv['id'][1])
-            if lv_i > 1 and (lv_i - 1) not in seen:
-                jump.append((p, lv))
+        # 层级跳跃 + 重复（按一级标题分块判定，避免两组（一）被误判）
+        blocks = self._num_blocks()
+        jumps = []
+        for block in blocks:
+            seen = set([1]) if self._block_head_is_unnumbered(block) else set()
+            for p in block:
+                t = p.text.strip()
+                lv = self._match_level(t)
+                if not lv or not looks_heading(t):
+                    continue
+                lv_i = int(lv['id'][1])
+                if lv_i > 1 and (lv_i - 1) not in seen:
+                    jumps.append((p, lv))
                 seen.add(lv_i)
-            seen.add(lv_i)
-            for k in range(lv_i + 1, 5):
-                seen.discard(k)
-        if jump:
-            p, lv = jump[0]
+                for k in range(lv_i + 1, 5):
+                    seen.discard(k)
+        if jumps:
+            p, lv = jumps[0]
             cfg = num['checks']['level_jump']
             self.add(cfg['id'], cfg['severity'], cfg['title'],
                      '出现「%s」但上级标题此前未出现' % p.text.strip()[:12],
                      '先出现上级编号（%s）' % num['levels'][int(lv['id'][1]) - 2]['fmt'],
-                     cfg['suggestion'], p, count=len(jump), category='序号',
+                     cfg['suggestion'], p, count=len(jumps), category='序号',
                      source='规范§04 编号格式', basis='标题按 一、/（一）/1./1.1 逐级递进。')
 
-        # 重复与断档（分级别）
+        # 重复与断档（分级别、分块）
         for lv in num['levels']:
             rx = re.compile(lv['regex'])
-            items = []
-            for p in self.num_paras():
-                t = p.text.strip()
-                m = rx.match(t)
-                if m and looks_heading(t):
-                    val = m.group(1)
-                    n = cn2int(val) if lv['id'] in ('L1', 'L2') else None
-                    if lv['id'] in ('L3', 'L4'):
-                        n = int(val.split('.')[0]) if '.' not in val else None
-                    items.append((p, val, n))
-            if not items:
-                continue
-            cfg = num['checks']['duplicate']
-            seen_val = {}
-            for p, val, n in items:
-                if val in seen_val:
+            for block in blocks:
+                items = []
+                for p in block:
+                    t = p.text.strip()
+                    m = rx.match(t)
+                    if m and looks_heading(t):
+                        val = m.group(1)
+                        n = cn2int(val) if lv['id'] in ('L1', 'L2') else None
+                        if lv['id'] in ('L3', 'L4'):
+                            n = int(val.split('.')[0]) if '.' not in val else None
+                        items.append((p, val, n))
+                if not items:
+                    continue
+                seen_val = {}
+                dup = None
+                for p, val, n in items:
+                    if val in seen_val:
+                        dup = (p, val)
+                        break
+                    seen_val[val] = p
+                if dup:
+                    p, val = dup
+                    cfg = num['checks']['duplicate']
                     self.add(cfg['id'], cfg['severity'], cfg['title'],
                              '「%s」重复出现' % (lv['fmt'].replace('一', val) if lv['id'] in ('L1', 'L2') else val),
                              '同一层级序号唯一',
                              cfg['suggestion'], p, category='序号',
                              source='规范§04 编号格式', basis='同级序号不得重复。')
-                    break
-                seen_val[val] = p
-            nums = [n for _, _, n in items if n]
-            if len(nums) >= 3:
-                cfg = num['checks']['gap']
-                gaps = []
-                for a, b in zip(nums, nums[1:]):
-                    if b != a + 1 and b > a:
-                        gaps.append('%d→%d' % (a, b))
-                if gaps:
-                    self.add(cfg['id'], cfg['severity'], cfg['title'],
-                             '、'.join(gaps[:3]), '连续编号',
-                             cfg['suggestion'], items[0][0], category='序号',
-                             source='规范§04 编号格式', basis='同级序号应连续。')
+                    continue
+                nums = [n for _, _, n in items if n]
+                if len(nums) >= 3:
+                    cfg = num['checks']['gap']
+                    gaps = []
+                    for a, b in zip(nums, nums[1:]):
+                        if b != a + 1 and b > a:
+                            gaps.append('%d→%d' % (a, b))
+                    if gaps:
+                        self.add(cfg['id'], cfg['severity'], cfg['title'],
+                                 '、'.join(gaps[:3]), '连续编号',
+                                 cfg['suggestion'], items[0][0], category='序号',
+                                 source='规范§04 编号格式', basis='同级序号应连续。')
 
         # 一级标题缺顿号
         cfg = num['checks']['l1_missing_dun']
@@ -1078,6 +1158,7 @@ UNCOVERED = [
 FIX_OPS = frozenset([
     'FONT-BODY', 'SIZE-BODY', 'LINE-BODY', 'INDENT-BODY', 'ALIGN-BODY',
     'BOLD-TITLE', 'ALIGN-TITLE', 'SIZE-TITLE', 'FONT-TITLE', 'PAGE-MARGIN-LR',
+    'PAGE-MARGIN-TB',
     'PUNC-CN-EN', 'PUNC-EN-CN', 'PUNC-REPEAT', 'PUNC-ELLIPSIS', 'TYPO-REPEAT',
 ])
 
@@ -1244,12 +1325,22 @@ def build_fix_plan(res, rules_fmt, rules_txt):
         elif rid == 'BOLD-TITLE':
             op = {'kind': 'set_bold', 'paras': paras}
         elif rid == 'SIZE-TITLE' and fam.get('size_title'):
-            op = {'kind': 'set_size', 'paras': paras, 'pt': float(fam['size_title'][0])}
+            st = fam['size_title']
+            # 有 LOGO 用四号 14 磅，无 LOGO 用小二 18 磅
+            pt = float(st[-1]) if (len(st) > 1 and not res.get('has_logo')) else float(st[0])
+            op = {'kind': 'set_size', 'paras': paras, 'pt': pt}
         elif rid == 'FONT-TITLE':
             op = {'kind': 'set_font', 'paras': paras,
                   'font': (fam.get('font_title') or fam['font_body'] or [''])[0]}
         elif rid == 'PAGE-MARGIN-LR':
             op = {'kind': 'set_margins_lr', 'left': fam['margin']['left'], 'right': fam['margin']['right']}
+        elif rid == 'PAGE-MARGIN-TB':
+            op = {'kind': 'set_margins_tb',
+                  'top': fam['margin']['top'], 'bottom': fam['margin']['bottom']}
+        elif rid == 'PAGE-SIZE':
+            op = {'kind': 'set_page_size', 'w': 21.0, 'h': 29.7}
+        elif rid == 'HEADER-PAGE':
+            op = {'kind': 'add_page_number'}
         elif rid in ('PUNC-CN-EN', 'PUNC-EN-CN'):
             op = {'kind': 'fullwidth_punct', 'paras': paras}
         elif rid == 'PUNC-REPEAT':
@@ -1282,8 +1373,11 @@ def build_fix_plan(res, rules_fmt, rules_txt):
             item['redline'] = True
         if op:
             item['op'] = op
-        if op and is_autofix(rid, tb) and not i.get('redline'):
+        # 自动改只收"确定级 + 机械可改 + 不碰红线"；疑似项一律进可点选清单
+        if op and is_autofix(rid, tb) and not i.get('redline') and i['severity'] == 'error':
             auto.append(item)
+        elif op and not i.get('redline'):
+            manual.append(item)
         elif i['severity'] == 'error':
             manual.append(item)
         else:
