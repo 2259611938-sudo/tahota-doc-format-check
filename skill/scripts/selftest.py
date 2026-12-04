@@ -220,7 +220,9 @@ def main():
     args = ap.parse_args()
     base = os.path.abspath(args.base)
     if not os.path.isdir(base):
-        print('找不到官方模板目录：%s\n请用 --base 指定' % base)
+        print('未找到所内模板库：%s' % base)
+        print('说明：律师端不需要跑自测——检查规则已打包在 rules/ 里，直接 check.py 即可。')
+        print('自测仅供维护者使用，需用 --base 指定《文书基础要求+各类文书模版》所在目录。')
         return 2
     os.makedirs(WORK, exist_ok=True)
 
