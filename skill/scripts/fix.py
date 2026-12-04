@@ -78,14 +78,27 @@ def set_rfonts(run, ea):
     rf.set(qn('w:eastAsia'), ea)
 
 
+def runs_of(p):
+    """段落内所有 run，含超链接/内容控件里嵌套的 run（python-docx 的 runs_of(p) 会漏掉）。"""
+    from docx.text.run import Run as _Run
+    out = []
+    for el in p._p.iter(qn('w:r')):
+        anc = el.getparent()
+        while anc is not None and anc.tag != qn('w:p'):
+            anc = anc.getparent()
+        if anc is p._p:
+            out.append(_Run(el, p))
+    return out
+
+
 def set_font(p, font):
-    for r in p.runs:
+    for r in runs_of(p):
         if r.text.strip():
             set_rfonts(r, font)
 
 
 def set_size(p, pt):
-    for r in p.runs:
+    for r in runs_of(p):
         if r.text.strip():
             r.font.size = Pt(pt)
 
@@ -98,7 +111,7 @@ def set_line(p, typ, pt, multiple):
 
 
 def para_size(p, fallback):
-    for r in p.runs:
+    for r in runs_of(p):
         if r.text.strip() and r.font.size:
             return r.font.size.pt
     return fallback
@@ -115,14 +128,14 @@ def set_align(p, align):
 
 
 def set_bold(p):
-    for r in p.runs:
+    for r in runs_of(p):
         if r.text.strip():
             r.bold = True
 
 
 def rewrite_para(p, new_text):
     """把段落文字整体换掉，保留第一个非空 run 的格式。"""
-    runs = [r for r in p.runs if r.text.strip()] or p.runs
+    runs = [r for r in runs_of(p) if r.text.strip()] or runs_of(p)
     if not runs:
         return False
     runs[0].text = new_text
@@ -135,7 +148,7 @@ def para_replace(p, old, new):
     """段落内替换。优先在单个 run 内完成；跨 run 时退化为整段重写（保留首 run 格式）。"""
     if old not in p.text:
         return False
-    for r in p.runs:
+    for r in runs_of(p):
         if old in r.text:
             r.text = r.text.replace(old, new)
             return True
@@ -221,15 +234,52 @@ def apply_fix_pair(p):
 def apply_mark_date(p, pattern, log):
     """日期不合法：原样标黄，等律师给出正确值后再替换。"""
     hit = False
-    for r in p.runs:
+    for r in runs_of(p):
         if pattern in r.text:
             r.font.highlight_color = WD_COLOR_INDEX.YELLOW
             hit = True
     if not hit:
-        for r in p.runs:
+        for r in runs_of(p):
             if r.text.strip():
                 r.font.highlight_color = WD_COLOR_INDEX.YELLOW
         log.append(u'日期跨多个 run，整段标黄：%s' % pattern)
+    return True
+
+
+def add_page_number(doc):
+    """在页脚插入居中「当前页 / 总页数」；已有页码则返回 False。"""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.shared import Pt
+    sec = doc.sections[0]
+    try:
+        if 'PAGE' in sec.footer._element.xml:
+            return False
+    except Exception:
+        pass
+    footer = sec.footer
+    footer.is_linked_to_previous = False
+    p = footer.paragraphs[0] if footer.paragraphs else footer.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+    def fld(instr):
+        e = OxmlElement('w:fldSimple')
+        e.set(qn('w:instr'), instr)
+        r = OxmlElement('w:r')
+        t = OxmlElement('w:t')
+        t.text = '1'
+        r.append(t)
+        e.append(r)
+        p._p.append(e)
+
+    fld(' PAGE ')
+    run = p.add_run(' / ')
+    fld(' NUMPAGES ')
+    for r in runs_of(p):
+        r.font.name = '宋体'
+        r.font.size = Pt(9)
+        r._element.rPr.rFonts.set(qn('w:eastAsia'), '宋体')
     return True
 
 
@@ -242,6 +292,25 @@ def apply_op(doc, item, log):
             s.left_margin = Cm(op['left'])
             s.right_margin = Cm(op['right'])
         return 1, 0
+
+    if kind == 'set_margins_tb':
+        for s in doc.sections:
+            s.top_margin = Cm(op['top'])
+            s.bottom_margin = Cm(op['bottom'])
+        return 1, 0
+
+    if kind == 'set_page_size':
+        for s in doc.sections:
+            s.page_width = Cm(op['w'])
+            s.page_height = Cm(op['h'])
+        return 1, 0
+
+    if kind == 'add_page_number':
+        if add_page_number(doc):
+            log.append('已在页脚插入居中页码「当前页 / 总页数」（宋体 9 磅）')
+            return 1, 0
+        log.append('页脚已有页码域，跳过 add_page_number')
+        return 0, 1
 
     if kind == 'fix_dup':
         if REDLINE and any(_hit_redline(p.text) for p in doc.paragraphs):
