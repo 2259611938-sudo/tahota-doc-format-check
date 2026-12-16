@@ -179,6 +179,7 @@ class Para(object):
         self.in_table = False
         self.style_id = None
         self.bold = False
+        self.has_num = False
 
     @property
     def snippet(self):
@@ -191,6 +192,10 @@ def _twip2pt(v):
         return round(int(v) / 20.0, 2)
     except Exception:
         return None
+
+
+def printfreq(vals, v):
+    return list(vals).count(v)
 
 
 def parse_paragraph(p_el, styles, idx):
@@ -230,6 +235,7 @@ def parse_paragraph(p_el, styles, idx):
     left = _ppr_get(ppr, 'left') or styles.para_prop(par.style_id, 'left')
     if left:
         par.left_pt = _twip2pt(left)
+    par.has_num = ppr is not None and ppr.find(qn('w:numPr')) is not None
 
     pmark = ppr.find(qn('w:rPr')) if ppr is not None else None
 
@@ -342,7 +348,7 @@ def dominant_style(model):
     return font, size
 
 
-NON_DOC = re.compile(r'基础规范|服务方案|简介|收费标准|报价单')
+NON_DOC = re.compile(r'基础规范|服务方案|简介|收费标准|报价单|意向书')
 
 
 def classify(model, rules_fmt, override=None):
@@ -414,8 +420,16 @@ def classify(model, rules_fmt, override=None):
 # ---------------------------------------------------------------- 工具
 
 PH_EMPTY = re.compile(r'^[\s…\.．·\-—_＿]*$')
-PH_TOKEN = re.compile(r'X{2,}|×{2,}|＿{2,}|_{3,}|\[[^\]\n]{0,12}\]|［[^］\n]{0,12}］')
-DOC_NO = re.compile(r'[字号]')
+PH_TOKEN = re.compile(r'X{2,}|×{2,}|＿{2,}|_{3,}|\[[\s\u3000]{1,10}\]|\[[^\]\n]{0,16}(?:填写|此处|待填|待定|略|某|名称|日期|金额|编号|年度|适用|选填)[^\]\n]{0,16}\]|［[^］\n]{0,16}(?:填写|此处|待填|待定|略|某|名称|日期|金额|编号|年度|适用|选填)[^］\n]{0,16}］')
+DOC_NO = re.compile(r'〔\s*\d{4}\s*〕|\[\s*\d{4}\s*\]|\d{1,4}\s*号')
+
+
+def norm_font(name):
+    if not name:
+        return ''
+    n = name.strip().lower()
+    return {'kaiti sc': '楷体', 'kai ti': '楷体', 'simsun': '宋体', 'simhei': '黑体',
+            'microsoft yahei': '微软雅黑', 'fangsong': '仿宋', 'fangsong_gb2312': '仿宋_GB2312'}.get(n, name.strip())
 
 
 def is_placeholder(t):
@@ -427,7 +441,12 @@ def is_placeholder(t):
 
 
 def is_doc_number(t):
-    return bool(DOC_NO.search(t)) and ('第' in t or '号' in t or '字' in t) and len(t) < 40
+    """文号行（川律协〔2022〕73号 之类）：文号须出现在行首 12 字内，且不是完整句。"""
+    t = (t or '').strip()
+    if len(t) >= 40 or t.endswith(('。', '；')):
+        return False
+    m = DOC_NO.search(t)
+    return bool(m) and m.start() <= 12
 
 
 def is_date_placeholder(t):
@@ -609,6 +628,8 @@ class Checker(object):
                 continue
             if p.jc == 'right':
                 continue
+            if is_info_line(t):
+                continue
             if is_doc_number(t):
                 continue
             if self._match_level(t) and looks_heading(t):
@@ -697,6 +718,55 @@ class Checker(object):
                      basis='页脚插入页码，居中，格式 x/n。')
 
     # -- 标题
+    def check_punct_space(self):
+        """全角标点后多余空格。"""
+        rx_sp = re.compile(u'([，。；：！？、])\\u0020+')
+        bad = []
+        for p in self.m.all_text_paras:
+            if p.idx in self.toc_ids or is_info_line(p.text):
+                continue
+            if re.search(u'[ ]{2,}', p.text):
+                continue
+            m = rx_sp.search(p.text)
+            if m:
+                bad.append((p, m.group(0)))
+        if bad:
+            shown = bad[0][1].replace(u' ', u'␣')
+            self.add('PUNC-SPACE-AFTER', 'warn', '标点后多余空格',
+                     '「%s」（%d 段）' % (shown, len(bad)),
+                     '标点后不留空格',
+                     '删掉全角标点后的空格',
+                     bad[0][0], count=len(bad), paras=[p.idx for p, _ in bad],
+                     source='规范§02 文字', basis='中文标点后不留空格；多出的空格会造成字距不匀、行末换行错位。')
+
+    def check_num_mixed(self):
+        """自动编号与手打编号混用。"""
+        rx_txt = re.compile(u'^\\d{1,2}[、.．]\\s*\\S')
+        mixed = [p for p in self.body_paras
+                 if p.has_num and rx_txt.match(p.text.lstrip())]
+        if mixed:
+            self.add('NUM-MIXED', 'warn', '自动编号与手打编号混用',
+                     '%d 段同时挂 Word 自动编号和「数字、」文本' % len(mixed),
+                     '同一段落只保留一种编号',
+                     '选中这些段落→段落→取消自动编号，或删掉手打的序号',
+                     mixed[0], count=len(mixed), paras=[p.idx for p in mixed],
+                     source='规范§06 标题编号', basis='同段同时挂自动编号与手打「数字、」，会渲染成「1. 17、」并导致重号。')
+
+    def check_footer(self):
+        try:
+            f = self.m.doc.sections[0].footer
+            xml = f._element.xml if f is not None else ''
+        except Exception:
+            xml = ''
+        if 'PAGE' not in xml:
+            return
+        if 'NUMPAGES' in xml or 'SECTIONPAGES' in xml:
+            return
+        self.add('FOOTER-PAGE', 'info', '页码格式',
+                 '只有当前页码', '「x / 总页数」',
+                 '双击页脚→在页码后加「/」并插入 NUMPAGES 域',
+                 source='规范§09 页脚', basis='规范要求页码居中、采用 x/n 格式；所内 61 份有页码的模板中 33 份只写当前页，属既有做法，故只提示。')
+
     def check_title(self):
         if not self.title_paras:
             self.add('TITLE-EXIST', 'warn', '标题识别', '未识别到居中加粗的标题',
@@ -743,6 +813,43 @@ class Checker(object):
         return 'error' if float(len(hits)) / n >= 0.6 else 'warn'
 
     # -- 正文
+    def check_headings(self):
+        """一、/（一）级标题应与正文同字体同字号（89 份模板 82 处全同，0 例外）。"""
+        if not self.fam.get('format_checks', True):
+            return
+        exp_fonts = [norm_font(f) for f in (self.fam.get('font_body') or [])]
+        exp_sizes = [float(x) for x in (self.fam.get('size_body') or [])]
+        if not exp_fonts and not exp_sizes:
+            return
+        bad_f, bad_s = {}, {}
+        for p in self.m.all_text_paras:
+            if p.idx in self.title_ids or p.idx in self.toc_ids:
+                continue
+            t = p.text.strip()
+            lv = self._match_level(t)
+            if not lv or lv['id'] not in ('L1', 'L2') or not looks_heading(t):
+                continue
+            fonts = {norm_font(r.ea) for r in p.runs if r.text.strip() and r.ea}
+            wrong = [f for f in fonts if exp_fonts and f not in exp_fonts]
+            if wrong:
+                bad_f.setdefault('、'.join(sorted(wrong)), []).append(p)
+            sizes = {r.sz for r in p.runs if r.text.strip() and r.sz}
+            wrong_s = [x for x in sizes if exp_sizes and not any(abs(x - e) <= self.tol['size_pt'] for e in exp_sizes)]
+            if wrong_s:
+                bad_s.setdefault('、'.join('%g' % x for x in sorted(wrong_s)), []).append(p)
+        for k, ps in bad_f.items():
+            self.add('HEADING-FONT', 'warn', '标题字体与正文不一致', k,
+                     '、'.join(self.fam['font_body']),
+                     '一级/二级标题应与正文同字体（%s），靠加粗区分' % self.fam['font_body'][0],
+                     ps[0], count=len(ps), paras=[p.idx for p in ps],
+                     source='规范§03/§05', basis='所内 89 份模板的一级标题与正文字体一致（Kaiti SC 与楷体视为同款）。')
+        for k, ps in bad_s.items():
+            self.add('HEADING-SIZE', 'warn', '标题字号与正文不一致', k + ' 磅',
+                     '、'.join('%g' % x for x in exp_sizes) + ' 磅',
+                     '一级/二级标题应与正文同字号（%g 磅），靠加粗区分' % exp_sizes[0],
+                     ps[0], count=len(ps), paras=[p.idx for p in ps],
+                     source='规范§03/§05', basis='所内 89 份模板共 82 处一级标题，全部与正文同字号，0 例外。')
+
     def check_body(self):
         if not self.body_paras:
             return
@@ -832,6 +939,28 @@ class Checker(object):
                      '全选正文→段落→对齐方式→两端对齐', odd[0], count=len(odd),
                      paras=[p.idx for p in odd],
                      source='规范§05 正文', basis='除标题、表格标题与图片外，正文两端对齐。')
+
+        # 用空格代替首行缩进
+        lead = [p for p in self.body_paras if len(p.text) - len(p.text.lstrip(' ')) >= 2]
+        if lead:
+            self.add('TEXT-LEAD-SPACE', 'warn', '用空格代替首行缩进',
+                     '段首空格 %d 个' % (len(lead[0].text) - len(lead[0].text.lstrip(' '))),
+                     '删掉段首空格，改用段落首行缩进 2 字符',
+                     '选中该段→删掉段首空格→段落→特殊格式→首行缩进 2 字符',
+                     lead[0], count=len(lead), paras=[p.idx for p in lead],
+                     source='规范§05 正文', basis='首行缩进应由段落格式控制；手打空格宽度随字体变化，与其他段落对不齐。')
+
+        # 左缩进残留
+        residue = [p for p in self.body_paras
+                   if (p.left_pt or 0.0) > 1.0 and len(p.text.strip()) >= 40
+                   and not is_info_line(p.text)]
+        if residue:
+            self.add('INDENT-LEFT', 'warn', '正文左缩进残留',
+                     '左缩进 %.1f 磅（%d 段）' % (residue[0].left_pt or 0.0, len(residue)),
+                     '左缩进 0',
+                     '选中这些段落→段落→缩进→左侧 0 字符',
+                     residue[0], count=len(residue), paras=[p.idx for p in residue],
+                     source='规范§05 正文', basis='正文左缩进应为 0；残留左缩进会让部分段落整体右移，与上下文对不齐。')
 
     # -- 标点
     def check_punct(self):
@@ -966,7 +1095,8 @@ class Checker(object):
         if jumps:
             p, lv = jumps[0]
             cfg = num['checks']['level_jump']
-            self.add(cfg['id'], cfg['severity'], cfg['title'],
+            sev = 'warn' if self.family == 'other' else cfg['severity']
+            self.add(cfg['id'], sev, cfg['title'],
                      '出现「%s」但上级标题此前未出现' % p.text.strip()[:12],
                      '先出现上级编号（%s）' % num['levels'][int(lv['id'][1]) - 2]['fmt'],
                      cfg['suggestion'], p, count=len(jumps), category='序号',
@@ -998,7 +1128,8 @@ class Checker(object):
                 if dup:
                     p, val = dup
                     cfg = num['checks']['duplicate']
-                    self.add(cfg['id'], cfg['severity'], cfg['title'],
+                    sev = 'warn' if self.family == 'other' else cfg['severity']
+                    self.add(cfg['id'], sev, cfg['title'],
                              '「%s」重复出现' % (lv['fmt'].replace('一', val) if lv['id'] in ('L1', 'L2') else val),
                              '同一层级序号唯一',
                              cfg['suggestion'], p, category='序号',
@@ -1041,7 +1172,8 @@ class Checker(object):
                               '“%s”' % item['right'],
                               sug,
                               [(p, '“%s”' % w) for p, w in hits],
-                              source='规范§02 文字', basis='文书不得出现错别字、别字。',
+                              source=item.get('source') or '规范§02 文字',
+                              basis=item.get('basis') or '文书不得出现错别字、别字。',
                               category='文字')
         rep = self.txt['repeats']
         chars = rep['chars']
@@ -1063,6 +1195,81 @@ class Checker(object):
                           category='文字')
 
     # -- 同音/近义法律词混用（B 级，只报不改）
+    def check_label_consistency(self):
+        """同类标签行互相比较：冒号形式/冒号后空格/行尾空格不一致 → 报疑似。"""
+        cfg = self.txt.get('label_lines')
+        if not cfg:
+            return
+        prefixes = cfg['prefixes']
+
+        def parse(line):
+            t = line.strip()
+            for pre in prefixes:
+                if t.startswith(pre):
+                    i = t.find('：')
+                    if i < 0:
+                        i = t.find(':')
+                    if 0 <= i <= len(pre) + 12:
+                        return t, i
+            return None
+
+        groups, cur = [], []
+        for p in self.m.all_text_paras:
+            if p.idx in self.toc_ids:
+                continue
+            for line in p.text.split('\n'):
+                if not line.strip():
+                    continue
+                got = parse(line)
+                if got:
+                    cur.append((p, got[0], got[1]))
+                else:
+                    if len(cur) >= 2:
+                        groups.append(cur)
+                    cur = []
+        if len(cur) >= 2:
+            groups.append(cur)
+
+        for grp in groups:
+            attrs = []
+            for p, t, i in grp:
+                after = t[i + 1:]
+                attrs.append({
+                    'p': p, 'line': t[:26], 'colon': t[i],
+                    'space': len(after) - len(after.lstrip(' ')),
+                    'tail': len(after) - len(after.rstrip(' ')),
+                })
+            bad = []
+            for key, name in (('colon', '冒号全/半角'), ('space', '冒号后空格数'), ('tail', '行尾空格')):
+                vals = set(a[key] for a in attrs)
+                if len(vals) > 1:
+                    major = max(vals, key=lambda v: printfreq(vals, v))
+                    for a in attrs:
+                        if a[key] != major:
+                            bad.append((a, name, major, a[key]))
+            for a, name, major, now in bad:
+                self.add_hits(cfg['id'], cfg['severity'], cfg['title'], cfg['expect'],
+                              cfg['suggestion'],
+                              [(a['p'], '%s（%s：本文书多数为 %s，本行是 %s）' % (a['line'], name, major, now))],
+                              source=cfg['source'], basis=cfg['basis'], category='排版')
+
+    def check_label_pad(self):
+        """标签用连续空格凑位（如「户    名：」），换字体必错位。"""
+        cfg = self.txt.get('label_pad')
+        if not cfg:
+            return
+        rx = re.compile(cfg['regex'], re.M)
+        hits = []
+        for p in self.m.all_text_paras:
+            if p.idx in self.toc_ids:
+                continue
+            for m in rx.finditer(p.text):
+                hits.append((p, m.group(0).strip()))
+        if hits:
+            self.add_hits(cfg['id'], cfg['severity'], cfg['title'], cfg['expect'],
+                          cfg['suggestion'], hits,
+                          source=cfg['source'], basis=cfg['basis'], category='排版')
+
     def check_legal_mix(self):
         pairs = self.txt.get('legal_pairs') or []
         if not pairs:
@@ -1124,11 +1331,17 @@ class Checker(object):
             self.select_body()
             self.check_page()
             self.check_title()
+            self.check_footer()
+            self.check_headings()
             self.check_body()
         self.check_punct()
+        self.check_punct_space()
         self.check_numbering()
+        self.check_num_mixed()
         self.check_typos()
         self.check_legal_mix()
+        self.check_label_pad()
+        self.check_label_consistency()
         self.check_date()
         if self.family == 'criminal':
             self.tbd('TBD-FAMILY', '本文书按刑事体例检查')
@@ -1157,6 +1370,8 @@ UNCOVERED = [
 
 FIX_OPS = frozenset([
     'FONT-BODY', 'SIZE-BODY', 'LINE-BODY', 'INDENT-BODY', 'ALIGN-BODY',
+    'HEADING-FONT', 'HEADING-SIZE', 'TEXT-LEAD-SPACE',
+    'INDENT-LEFT', 'PUNC-SPACE-AFTER', 'NUM-MIXED', 'FOOTER-PAGE',
     'BOLD-TITLE', 'ALIGN-TITLE', 'SIZE-TITLE', 'FONT-TITLE', 'PAGE-MARGIN-LR',
     'PAGE-MARGIN-TB',
     'PUNC-CN-EN', 'PUNC-EN-CN', 'PUNC-REPEAT', 'PUNC-ELLIPSIS', 'TYPO-REPEAT',
@@ -1311,6 +1526,12 @@ def build_fix_plan(res, rules_fmt, rules_txt):
             op = {'kind': 'set_font', 'paras': paras, 'font': (fam['font_body'] or [i['expect'].split('、')[0]])[0]}
         elif rid == 'SIZE-BODY':
             op = {'kind': 'set_size', 'paras': paras, 'pt': float((fam['size_body'] or [12.0])[0])}
+        elif rid == 'HEADING-FONT':
+            op = {'kind': 'set_font', 'paras': paras, 'font': (fam['font_body'] or ['楷体'])[0]}
+        elif rid == 'HEADING-SIZE':
+            op = {'kind': 'set_size', 'paras': paras, 'pt': float((fam['size_body'] or [12.0])[0])}
+        elif rid == 'TEXT-LEAD-SPACE':
+            op = {'kind': 'strip_lead', 'paras': paras}
         elif rid == 'LINE-BODY':
             cfg = fam['line_spacing']
             op = {'kind': 'set_line', 'paras': paras, 'type': cfg.get('type'),
@@ -1318,6 +1539,14 @@ def build_fix_plan(res, rules_fmt, rules_txt):
         elif rid == 'INDENT-BODY':
             op = {'kind': 'set_indent', 'paras': paras, 'chars': fam.get('indent_chars', 2),
                   'size_fallback': float((fam['size_body'] or [12.0])[0])}
+        elif rid == 'INDENT-LEFT':
+            op = {'kind': 'set_left', 'paras': paras, 'pt': 0.0}
+        elif rid == 'PUNC-SPACE-AFTER':
+            op = {'kind': 'strip_punct_space', 'paras': paras}
+        elif rid == 'NUM-MIXED':
+            op = {'kind': 'drop_numpr', 'paras': paras}
+        elif rid == 'FOOTER-PAGE':
+            op = {'kind': 'add_page_total'}
         elif rid == 'ALIGN-BODY':
             op = {'kind': 'set_align', 'paras': paras, 'align': 'justify'}
         elif rid == 'ALIGN-TITLE':
