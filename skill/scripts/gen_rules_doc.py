@@ -78,6 +78,21 @@ def main():
     w('|---|---|---|')
     for c in t['conflicts']:
         w('| %s | %s | %s |' % (c['id'], c.get('title', ''), '；'.join(c.get('candidates', []))))
+    w('\n## 十、代码内置规则（不在 JSON 规则表里，按家族体例动态判定）\n')
+    w('| 规则 | 检查什么 | 级别 | 可自动修 |')
+    w('|---|---|---|---|')
+    for rid, title, sev, fix in [
+        ('HEADING-FONT', '各级标题字体应与正文一致', '提示', '是'),
+        ('HEADING-SIZE', '各级标题字号应与正文一致', '提示', '是'),
+        ('TEXT-LEAD-SPACE', '用空格代替首行缩进', '提示', '是'),
+        ('INDENT-LEFT', '正文左缩进残留（字数≥40的整段正文）', '提示', '是'),
+        ('NUM-MIXED', '同一段同时挂 Word 自动编号和手打「数字、」', '提示', '是'),
+        ('PUNC-SPACE-AFTER', '全角标点后多一个空格', '提示', '是'),
+        ('FOOTER-PAGE', '页码只有当前页、没有「/总页数」', '提示', '是'),
+        ('DATE-INVALID', '不存在的日期（13月45日等）', '确定', '否（标黄待填）'),
+    ]:
+        w('| %s | %s | %s | %s |' % (rid, title, sev, fix))
+    w('')
     w('\n另：由官方模板统计生成的 `rules/observed.json` 白名单会在命中时自动降级并附注（%d 个家族/规则组合）。\n'
       % sum(len(v) for v in o.values() if isinstance(v, dict)))
     out = os.path.join(ROOT, '规则清单.md')
