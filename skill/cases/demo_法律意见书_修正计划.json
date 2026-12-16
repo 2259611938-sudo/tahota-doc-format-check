@@ -1,0 +1,338 @@
+{
+  "file": "D:\\AI\\Deepseek\\工作区\\tools\\tahota-doc-format-check\\cases\\demo_法律意见书.docx",
+  "name": "demo_法律意见书.docx",
+  "family": "civil",
+  "family_label": "民事/非诉文书（楷体体例）",
+  "family_reason": "主导字体 楷体；正文 12 磅；楷体",
+  "time": "2026-12-03 19:16",
+  "rules_version": "1.0",
+  "counts": {
+    "error": 13,
+    "warn": 5,
+    "info": 0,
+    "tbd": 1
+  },
+  "auto": [
+    {
+      "rule_id": "BOLD-TITLE",
+      "severity": "error",
+      "title": "标题加粗",
+      "actual": "未加粗",
+      "expect": "加粗",
+      "suggestion": "选中标题按 Ctrl+B 加粗",
+      "para": 1,
+      "snippet": "关于四川恒远建设工程有限公司与成都锦泰置业有限公…",
+      "count": 1,
+      "op": {
+        "kind": "set_bold",
+        "paras": [
+          1
+        ]
+      }
+    },
+    {
+      "rule_id": "PUNC-CN-EN",
+      "severity": "error",
+      "title": "中文句中混用英文标点",
+      "actual": "“致:”",
+      "expect": "改为中文全角标点（，；：！？）",
+      "suggestion": "修改该处标点为中文标点",
+      "para": 2,
+      "snippet": "致:成都锦泰置业有限公司",
+      "count": 1,
+      "op": {
+        "kind": "fullwidth_punct",
+        "paras": [
+          2
+        ]
+      }
+    },
+    {
+      "rule_id": "PUNC-CN-EN",
+      "severity": "error",
+      "title": "中文句中混用英文标点",
+      "actual": "“定,”",
+      "expect": "改为中文全角标点（，；：！？）",
+      "suggestion": "修改该处标点为中文标点",
+      "para": 6,
+      "snippet": "根据合同约定,承包人应当在开工后三百日内完成主体…",
+      "count": 1,
+      "op": {
+        "kind": "fullwidth_punct",
+        "paras": [
+          6
+        ]
+      }
+    },
+    {
+      "rule_id": "PUNC-REPEAT",
+      "severity": "error",
+      "title": "标点重复",
+      "actual": "“。。”",
+      "expect": "只保留一个",
+      "suggestion": "修改该处标点为中文标点",
+      "para": 14,
+      "snippet": "综上，本所律师认为，贵司可依据合同约定主张逾期竣…",
+      "count": 1,
+      "op": {
+        "kind": "collapse_punct",
+        "paras": [
+          14
+        ]
+      }
+    },
+    {
+      "rule_id": "TYPO-REPEAT",
+      "severity": "error",
+      "title": "文字重复",
+      "actual": "“的的”",
+      "expect": "不应重复",
+      "suggestion": "删除重复的字词",
+      "para": 7,
+      "snippet": "本所的的意见如下。",
+      "count": 1,
+      "op": {
+        "kind": "replace",
+        "paras": [
+          7
+        ],
+        "old": "的的",
+        "new": "的"
+      }
+    },
+    {
+      "rule_id": "TYPO-REPEAT",
+      "severity": "error",
+      "title": "文字重复",
+      "actual": "“根据根据”",
+      "expect": "不应重复",
+      "suggestion": "删除重复的字词",
+      "para": 13,
+      "snippet": "根据根据《中华人民共和国民法典》第五百七十七条的…",
+      "count": 1,
+      "op": {
+        "kind": "replace",
+        "paras": [
+          13
+        ],
+        "old": "根据根据",
+        "new": "根据"
+      }
+    },
+    {
+      "rule_id": "TYPO-帐户",
+      "severity": "error",
+      "title": "错别字/易混字",
+      "actual": "“帐户”",
+      "expect": "“账户”",
+      "suggestion": "改为“账户”（别字）",
+      "para": 12,
+      "snippet": "请贵司核对上述帐户信息是否准确，并在确认后及时回…",
+      "count": 1,
+      "op": {
+        "kind": "replace",
+        "paras": [
+          12
+        ],
+        "old": "帐户",
+        "new": "账户"
+      }
+    },
+    {
+      "rule_id": "TYPO-签定",
+      "severity": "error",
+      "title": "错别字/易混字",
+      "actual": "“签定”",
+      "expect": "“签订”",
+      "suggestion": "改为“签订”（别字）",
+      "para": 5,
+      "snippet": "2026年13月45日，双方签定的《建设工程施工…",
+      "count": 1,
+      "op": {
+        "kind": "replace",
+        "paras": [
+          5
+        ],
+        "old": "签定",
+        "new": "签订"
+      }
+    },
+    {
+      "rule_id": "ALIGN-BODY",
+      "severity": "warn",
+      "title": "正文对齐",
+      "actual": "left（1 段）",
+      "expect": "两端对齐",
+      "suggestion": "全选正文→段落→对齐方式→两端对齐",
+      "para": 12,
+      "snippet": "请贵司核对上述帐户信息是否准确，并在确认后及时回…",
+      "count": 1,
+      "op": {
+        "kind": "set_align",
+        "paras": [
+          12
+        ],
+        "align": "justify"
+      }
+    },
+    {
+      "rule_id": "FONT-BODY",
+      "severity": "warn",
+      "title": "正文字体",
+      "actual": "宋体",
+      "expect": "楷体、Kaiti SC、KaiTi、楷体_GB2312",
+      "suggestion": "全选正文，中文字体改为 楷体",
+      "para": 6,
+      "snippet": "根据合同约定,承包人应当在开工后三百日内完成主体…",
+      "count": 1,
+      "op": {
+        "kind": "set_font",
+        "paras": [
+          6
+        ],
+        "font": "楷体"
+      }
+    },
+    {
+      "rule_id": "INDENT-BODY",
+      "severity": "warn",
+      "title": "正文首行缩进",
+      "actual": "0.00 磅（应为 24.00 磅）",
+      "expect": "首行缩进 2 字符",
+      "suggestion": "全选正文→段落→特殊格式→首行缩进 2 字符",
+      "para": 11,
+      "snippet": "本所律师核查了相关资料（包括工程量清单、施工签证…",
+      "count": 1,
+      "op": {
+        "kind": "set_indent",
+        "paras": [
+          11
+        ],
+        "chars": 2,
+        "size_fallback": 12.0
+      }
+    },
+    {
+      "rule_id": "LINE-BODY",
+      "severity": "warn",
+      "title": "正文行距",
+      "actual": "1.5 倍",
+      "expect": "固定值 18 磅",
+      "suggestion": "全选正文→段落→行距→固定值 18 磅",
+      "para": 6,
+      "snippet": "根据合同约定,承包人应当在开工后三百日内完成主体…",
+      "count": 1,
+      "op": {
+        "kind": "set_line",
+        "paras": [
+          6
+        ],
+        "type": "exact",
+        "pt": 18,
+        "multiple": null
+      }
+    }
+  ],
+  "manual": [
+    {
+      "rule_id": "DATE-INVALID",
+      "severity": "error",
+      "title": "日期不合法",
+      "actual": "2026年13月45日",
+      "expect": "有效日期",
+      "suggestion": "核对并修正日期",
+      "para": 5,
+      "snippet": "2026年13月45日，双方签定的《建设工程施工…",
+      "count": 1,
+      "op": {
+        "kind": "mark_date",
+        "paras": [
+          5
+        ],
+        "pattern": "2026年13月45日"
+      }
+    },
+    {
+      "rule_id": "NUM-BAN-ALPHA",
+      "severity": "error",
+      "title": "禁用字母序号",
+      "actual": "a. 承包人系依法设立并",
+      "expect": "改用 （1）（2）（3）",
+      "suggestion": "改用规范编号层级",
+      "para": 10,
+      "snippet": "a. 承包人系依法设立并有效存续的有限责任公司，…",
+      "count": 1,
+      "op": {
+        "kind": "fix_alpha",
+        "paras": [
+          10
+        ]
+      }
+    },
+    {
+      "rule_id": "NUM-DUN",
+      "severity": "error",
+      "title": "一级标题缺顿号",
+      "actual": "二 主体资格",
+      "expect": "改为“一、标题”",
+      "suggestion": "在数字后补顿号“、”",
+      "para": 9,
+      "snippet": "二 主体资格",
+      "count": 1,
+      "op": {
+        "kind": "fix_dun",
+        "paras": [
+          9
+        ]
+      }
+    },
+    {
+      "rule_id": "NUM-DUP",
+      "severity": "error",
+      "title": "序号重复",
+      "actual": "「一、」重复出现",
+      "expect": "同一层级序号唯一",
+      "suggestion": "重新连续编号",
+      "para": 8,
+      "snippet": "一、审查意见",
+      "count": 1,
+      "op": {
+        "kind": "fix_dup",
+        "paras": [
+          8
+        ]
+      }
+    },
+    {
+      "rule_id": "PUNC-PAIR",
+      "severity": "error",
+      "title": "成对标点不配对",
+      "actual": "（1 个 / ）0 个",
+      "expect": "补齐缺失的成对标点",
+      "suggestion": "检查该段成对标点是否闭合",
+      "para": 11,
+      "snippet": "本所律师核查了相关资料（包括工程量清单、施工签证…",
+      "count": 1,
+      "op": {
+        "kind": "fix_pair",
+        "paras": [
+          11
+        ]
+      }
+    }
+  ],
+  "hint": [
+    {
+      "rule_id": "HEADER-PAGE",
+      "severity": "warn",
+      "title": "页脚页码",
+      "actual": "未检测到页码域",
+      "expect": "页脚居中插入 x/n 页码",
+      "suggestion": "插入→页码→页面底端→居中",
+      "para": null,
+      "snippet": "",
+      "count": 1
+    }
+  ],
+  "note": "fix.py 默认只应用 error 级自动项；--also-warn 连 warn 级一起应用。manual＝✋ 拍板项（error 级，含 redline 红线只报不改项，律师可按序号选择 --pick 1,3,5 或 all）；hint＝提示项（warn 级无机械改法）。"
+}
