@@ -41,11 +41,12 @@ except Exception:
 
 # 文字语义类操作：命中红线段落时跳过，防止自动修改改变法律含义
 TEXT_SEMANTIC = {'replace', 'fullwidth_punct', 'collapse_punct', 'ellipsis',
-                 'fix_dun', 'fix_dup', 'fix_alpha', 'fix_pair'}
+                 'fix_dun', 'fix_dup', 'fix_alpha', 'fix_pair',
+                 'strip_punct_space', 'drop_numpr'}
 
 # 纯格式类操作：只按段落下标定位，不做"前 8 字核对"（聚合类规则一个 issue 对应多段，
 # 只有第一段的 snippet，逐段核对会把其余段落误跳过）。
-FORMAT_KINDS = {'set_font', 'set_size', 'set_line', 'set_indent', 'set_align', 'set_bold'}
+FORMAT_KINDS = {'set_font', 'set_size', 'set_line', 'set_indent', 'set_align', 'set_bold', 'set_left'}
 
 
 def _hit_redline(text):
@@ -283,6 +284,65 @@ def add_page_number(doc):
     return True
 
 
+def set_left(p, pt=0.0):
+    p.paragraph_format.left_indent = Pt(pt)
+
+
+def strip_punct_space(p):
+    """删掉全角标点后的多余空格。"""
+    n = 0
+    for r in runs_of(p):
+        t = r.text
+        t2 = re.sub(u'([，。；：！？、])\\u0020+', u'\\1', t)
+        if t2 != t:
+            r.text = t2
+            n += 1
+    return n > 0
+
+
+def drop_numpr(p):
+    """去掉段落自动编号，保留手打序号。"""
+    ppr = p._p.find(qn('w:pPr'))
+    if ppr is None:
+        return False
+    npr = ppr.find(qn('w:numPr'))
+    if npr is None:
+        return False
+    ppr.remove(npr)
+    return True
+
+
+def add_page_total(doc):
+    """页脚已有 PAGE 域但没有总页数：补「 / NUMPAGES」。"""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    try:
+        footer = doc.sections[0].footer
+        xml = footer._element.xml
+    except Exception:
+        return False
+    if 'PAGE' not in xml or 'NUMPAGES' in xml:
+        return False
+    for p in footer.paragraphs:
+        if 'PAGE' not in p._p.xml or 'NUMPAGES' in p._p.xml:
+            continue
+        p.add_run(' / ')
+        e = OxmlElement('w:fldSimple')
+        e.set(qn('w:instr'), ' NUMPAGES ')
+        r = OxmlElement('w:r')
+        t = OxmlElement('w:t')
+        t.text = '1'
+        r.append(t)
+        e.append(r)
+        p._p.append(e)
+        for r2 in runs_of(p):
+            r2.font.name = '宋体'
+            r2.font.size = Pt(9)
+            set_rfonts(r2, '宋体')
+        return True
+    return False
+
+
 def apply_op(doc, item, log):
     """执行一条修正操作，返回 (成功数, 跳过数)。"""
     op = item['op']
@@ -305,12 +365,35 @@ def apply_op(doc, item, log):
             s.page_height = Cm(op['h'])
         return 1, 0
 
+    if kind == 'add_page_total':
+        if add_page_total(doc):
+            log.append('页脚已补「总页数」，页码变为 x / 总页数')
+            return 1, 0
+        log.append('页脚未找到可补的 PAGE 域，跳过 add_page_total')
+        return 0, 1
+
     if kind == 'add_page_number':
         if add_page_number(doc):
             log.append('已在页脚插入居中页码「当前页 / 总页数」（宋体 9 磅）')
             return 1, 0
         log.append('页脚已有页码域，跳过 add_page_number')
         return 0, 1
+
+    if kind == 'strip_lead':
+        n = 0
+        for idx in op.get('paras') or []:
+            try:
+                p = doc.paragraphs[idx - 1]
+            except IndexError:
+                continue
+            for r in p.runs:
+                if r.text and r.text.strip():
+                    if r.text != r.text.lstrip(' '):
+                        r.text = r.text.lstrip(' ')
+                        n += 1
+                    break
+        log.append('删除段首空格 %d 段' % n)
+        return n, 0
 
     if kind == 'fix_dup':
         if REDLINE and any(_hit_redline(p.text) for p in doc.paragraphs):
@@ -339,7 +422,23 @@ def apply_op(doc, item, log):
             log.append('红线兜底：第 %d 段含判决/责任结论表述，跳过 %s' % (idx, kind))
             skipped += 1
             continue
-        if kind == 'set_font':
+        if kind == 'set_left':
+            set_left(p, op.get('pt', 0.0))
+        elif kind == 'strip_punct_space':
+            if strip_punct_space(p):
+                ok += 1
+            else:
+                log.append('第 %d 段标点后无多余空格，跳过' % idx)
+                skipped += 1
+            continue
+        elif kind == 'drop_numpr':
+            if drop_numpr(p):
+                ok += 1
+            else:
+                log.append('第 %d 段已无自动编号，跳过' % idx)
+                skipped += 1
+            continue
+        elif kind == 'set_font':
             set_font(p, op['font'])
         elif kind == 'set_size':
             set_size(p, op['pt'])
@@ -458,7 +557,7 @@ def main():
     picked_with_op = [m for m in picked_items if m.get('op')]
     items.extend(picked_with_op)
     # 先格式后文字：文字类操作会改动段落文本，影响格式类操作的安全核对
-    TEXT_KINDS = {'replace', 'fullwidth_punct', 'collapse_punct', 'ellipsis'}
+    TEXT_KINDS = {'replace', 'fullwidth_punct', 'collapse_punct', 'ellipsis', 'strip_punct_space'}
     items.sort(key=lambda i: (0 if i.get('op', {}).get('kind') == 'fix_dup' else
                               1 if i.get('op', {}).get('kind') in TEXT_KINDS else 0))
     log = []
